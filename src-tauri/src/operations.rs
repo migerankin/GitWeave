@@ -126,7 +126,7 @@ fn unique_id(prefix: &str) -> String {
 
 fn has_upstream(root: &Path, branch: &str) -> bool {
     let spec = format!("{}@{{upstream}}", branch);
-    git::is_ok(root, &["rev-parse", "--abbrev-ref", &spec])
+    git::is_ok(root, &["rev-parse", "--abbrev-ref", spec.as_str()])
 }
 
 pub fn draft_for(root: &Path, req: &OperationRequest, facts: &validator::Facts) -> PlanDraft {
@@ -232,6 +232,8 @@ pub fn build_plan(path: &str, req: &OperationRequest, simulate: bool) -> Result<
             .map(|b| has_upstream(&root, b))
             .unwrap_or(false);
 
+    let is_valid = draft.valid();
+
     Ok(OperationPlan {
         id: unique_id("plan"),
         op_type: draft.op_type,
@@ -245,7 +247,7 @@ pub fn build_plan(path: &str, req: &OperationRequest, simulate: bool) -> Result<
         risk_level: draft.risk_level,
         conflict_status,
         conflict_details,
-        is_valid: draft.valid(),
+        is_valid,
         validation_messages: draft.messages,
         rewritten_commits: rewritten,
         snapshot_refs: snapshot,

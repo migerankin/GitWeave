@@ -272,10 +272,17 @@ fn rebase_rewrites_hashes_and_previews_mapping() {
         .unwrap()
         .commit_hash
         .clone();
-    assert_ne!(topic_tip, topic2);
+    assert_ne!(topic_tip, topic2, "Rebase 后 Hash 必须变化");
     let tip = graph.commits.iter().find(|c| c.hash == topic_tip).unwrap();
     assert_eq!(tip.message, "topic two");
-    assert!(graph.commits.iter().any(|c| c.hash == topic1));
+    // 重放后的第一个提交接在 main 尖端之上，不再是 topic1 的原始 Hash
+    let parent = graph
+        .commits
+        .iter()
+        .find(|c| c.hash == tip.parent_hashes[0])
+        .unwrap();
+    assert_eq!(parent.message, "topic one");
+    assert_ne!(parent.hash, topic1, "重写后不应保留旧 Hash 的父子关系");
 }
 
 #[test]

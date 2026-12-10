@@ -23,21 +23,31 @@ pub struct RefsInfo {
     pub tags: Vec<NamedRef>,
 }
 
+fn parse_hash_ref_lines(text: &str) -> Vec<(String, String)> {
+    text.lines()
+        .filter_map(|line| {
+            let mut it = line.split_whitespace();
+            let hash = it.next()?.to_string();
+            let name = it.next()?.to_string();
+            if hash.len() < 7 || name.is_empty() {
+                return None;
+            }
+            Some((hash, name))
+        })
+        .collect()
+}
+
 fn show_ref(root: &Path, args: &[&str]) -> Vec<(String, String)> {
     match git::run_str(root, args) {
-        Ok(out) if out.ok() => out
-            .stdout
-            .lines()
-            .filter_map(|line| {
-                let mut it = line.split_whitespace();
-                let hash = it.next()?.to_string();
-                let name = it.next()?.to_string();
-                if hash.len() < 7 {
-                    return None;
-                }
-                Some((hash, name))
-            })
-            .collect(),
+        Ok(out) if out.ok() => parse_hash_ref_lines(&out.stdout),
+        _ => vec![],
+    }
+}
+
+/// for-each-ref 支持前缀匹配，用于按 refs 命名空间枚举
+fn for_each_ref(root: &Path, prefix: &str) -> Vec<(String, String)> {
+    match git::run_str(root, &["for-each-ref", "--format=%(objectname) %(refname)", prefix]) {
+        Ok(out) if out.ok() => parse_hash_ref_lines(&out.stdout),
         _ => vec![],
     }
 }
@@ -52,7 +62,7 @@ pub fn collect_refs(root: &Path) -> RefsInfo {
         }
     }
 
-    for (hash, name) in show_ref(root, &["show-ref", "refs/remotes"]) {
+    for (hash, name) in for_each_ref(root, "refs/remotes") {
         if let Some(short) = name.strip_prefix("refs/remotes/") {
             if short.ends_with("/HEAD") {
                 continue;
@@ -324,7 +334,7 @@ pub fn commit_detail(path: &str, hash: &str) -> Result<CommitDetail, String> {
             hash,
         ],
     )?;
-    let trimmed = raw.trim_end_matches(['\n', '\r']);
+    let trimmed = raw.trim_end_matches(|c| c == '\n' || c == '\r');
     let fields: Vec<&str> = trimmed.split('\u{1f}').collect();
     if fields.len() < 9 {
         return Err("无法解析提交信息".into());

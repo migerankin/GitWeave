@@ -16,7 +16,7 @@ fn subject_of(root: &Path, hash: &str) -> String {
 
 fn has_upstream(root: &Path, branch: &str) -> bool {
     let spec = format!("{}@{{upstream}}", branch);
-    git::is_ok(root, &["rev-parse", "--abbrev-ref", &spec])
+    git::is_ok(root, &["rev-parse", "--abbrev-ref", spec.as_str()])
 }
 
 fn first_parent_chain(root: &Path, branch: &str, count: usize) -> Vec<String> {
