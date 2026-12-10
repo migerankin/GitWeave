@@ -125,6 +125,56 @@ fn clone_for_preview(parent: &Path, root: &Path, tmp: &Path) -> Result<(), Strin
     Err(last_error)
 }
 
+/// 让预演仓库的引用状态与真实仓库一致。
+///
+/// `git clone` 会为源仓库的每个本地分支自动创建 `refs/remotes/origin/*`，
+/// 这些引用不是真实仓库的状态：重写历史后它们仍指向旧提交，会让旧提交保持可达，
+/// 从而破坏“旧 Hash → 新 Hash”的映射判断，也会污染预览 DAG。
+fn mirror_refs(root: &Path, tmp: &Path) {
+    // 1. 移除 clone 自动创建的 origin 远程（连带 refs/remotes/origin/*）
+    let _ = git::run_str(tmp, &["remote", "remove", "origin"]);
+
+    // 2. 清掉残留的远程跟踪引用
+    if let Ok(out) = git::run_str(tmp, &["for-each-ref", "--format=%(refname)", "refs/remotes"]) {
+        if out.ok() {
+            for line in out.stdout.lines() {
+                let name = line.trim();
+                if name.is_empty() {
+                    continue;
+                }
+                let args: Vec<String> = vec!["update-ref".into(), "-d".into(), name.to_string()];
+                let _ = git::run_in(tmp, &args);
+            }
+        }
+    }
+
+    // 3. 复制真实仓库的远程跟踪分支
+    if let Ok(out) = git::run_str(
+        root,
+        &["for-each-ref", "--format=%(objectname) %(refname)", "refs/remotes"],
+    ) {
+        if out.ok() {
+            for line in out.stdout.lines() {
+                let mut parts = line.split_whitespace();
+                let hash = match parts.next() {
+                    Some(value) => value,
+                    None => continue,
+                };
+                let name = match parts.next() {
+                    Some(value) => value,
+                    None => continue,
+                };
+                let args: Vec<String> = vec![
+                    "update-ref".into(),
+                    name.to_string(),
+                    hash.to_string(),
+                ];
+                let _ = git::run_in(tmp, &args);
+            }
+        }
+    }
+}
+
 fn abort_all(tmp: &Path) {
     let _ = git::run_str(tmp, &["rebase", "--abort"]);
     let _ = git::run_str(tmp, &["cherry-pick", "--abort"]);
@@ -163,7 +213,8 @@ fn simulate_in(
         };
     }
 
-    // 2. 在临时仓库中补齐所有本地分支（clone 只检出默认分支）
+    // 2. 让引用状态与真实仓库一致，再补齐本地分支（clone 只检出默认分支）
+    mirror_refs(root, tmp);
     for branch in git::local_branches(root) {
         if let Some(tip) = git::branch_tip(root, &branch) {
             let args: Vec<String> = vec!["branch".into(), "-f".into(), branch, tip];

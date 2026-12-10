@@ -222,6 +222,26 @@ pub fn build_plan(path: &str, req: &OperationRequest, simulate: bool) -> Result<
             ));
         } else if let Some(graph) = outcome.graph {
             rewritten = preview::map_rewritten(&root, &draft.affected_commits, &graph);
+
+            // Squash / Amend 会改变提交信息，无法按 (信息, 时间) 映射，
+            // 但语义上它们都收敛到分支尖端的新提交
+            if matches!(draft.op_type.as_str(), "squash" | "amend") {
+                let branch_name = req
+                    .branch
+                    .clone()
+                    .or_else(|| facts.current_branch.clone());
+                if let Some(name) = branch_name {
+                    if let Some(branch) = graph.branches.iter().find(|b| b.name == name) {
+                        let tip = branch.commit_hash.clone();
+                        for item in rewritten.iter_mut() {
+                            if item.new_hash.is_none() {
+                                item.new_hash = Some(tip.clone());
+                            }
+                        }
+                    }
+                }
+            }
+
             for change in draft.affected_branches.iter_mut() {
                 if change.action == "move" {
                     if let Some(branch) = graph.branches.iter().find(|b| b.name == change.name) {
