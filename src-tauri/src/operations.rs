@@ -22,6 +22,18 @@ const REWRITE_OPS: [&str; 9] = [
     "move-branch",
 ];
 
+/// 判断计划中是否真的会产生新提交（决定是否必须校验提交身份）
+fn creates_commit(draft: &PlanDraft) -> bool {
+    draft.commands.iter().any(|command| {
+        let first = command.args.first().map(|s| s.as_str()).unwrap_or("");
+        match first {
+            "commit" | "cherry-pick" | "revert" | "rebase" => true,
+            "merge" => !command.args.iter().any(|a| a == "--ff-only"),
+            _ => false,
+        }
+    })
+}
+
 pub struct PlanDraft {
     pub op_type: String,
     pub title: String,
@@ -164,6 +176,11 @@ pub fn draft_for(root: &Path, req: &OperationRequest, facts: &validator::Facts) 
     }
     if REWRITE_OPS.contains(&req.op_type.as_str()) && draft.requires_clean_worktree && !facts.clean {
         draft.error("工作区或暂存区存在未提交修改，禁止执行该操作（未提交修改不会被静默覆盖）");
+    }
+    if creates_commit(&draft) && !facts.has_identity {
+        draft.error(
+            "仓库未配置 git user.name / user.email，Git 无法创建提交。请先配置提交身份后再操作",
+        );
     }
     if draft.risk_level != "high" && !draft.valid() {
         draft.risk_level = "blocked".into();

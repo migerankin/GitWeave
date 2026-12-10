@@ -58,7 +58,8 @@
 
 1. `plan_operation` 采集事实并构造命令列表（参数数组）。
 2. 需要预演的操作（Cherry-pick、Merge 且会产生合并提交、Rebase、Squash、Reorder、Revert、Amend）：
-   - `git clone --shared --quiet <repo> <temp>`：对象库共享，速度快；**不使用 worktree**，因为 worktree 与原仓库共享 refs，预演中的 `branch -f` / `reset` 会污染真实仓库。
+   - `git clone --shared --quiet -c ... <repo> <temp>`：对象库共享，速度快；**不使用 worktree**，因为 worktree 与原仓库共享 refs，预演中的 `branch -f` / `reset` 会污染真实仓库。
+   - clone 不会继承源仓库的 local config，而预演里的 `cherry-pick` / `rebase` / `commit` 都要写提交对象，因此用 `git clone -c user.name=… -c user.email=… -c commit.gpgsign=false -c core.autocrlf=<源仓库值>` 把身份与换行符配置写进预演仓库（`-c` 放在 `clone` 之后才是 clone 自己的 `--config` 选项，会持久化到新仓库）。
    - 在临时仓库内为所有本地分支补齐 `refs/heads/*`（clone 只检出默认分支）。
    - 按顺序执行计划命令；任一步失败：
      - 索引出现未合并条目（`git ls-files -u`）或输出含 `CONFLICT` → `conflictStatus = detected`，**阻断执行**；

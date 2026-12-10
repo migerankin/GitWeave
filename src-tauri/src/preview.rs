@@ -45,11 +45,40 @@ fn file_url(path: &Path) -> String {
     }
 }
 
+fn read_config(root: &Path, key: &str) -> Option<String> {
+    git::exec(root, &["config", key])
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+}
+
+/// 预演仓库的 git 配置。
+/// clone 不会继承源仓库的 local config，而 cherry-pick/rebase/commit 都需要提交身份，
+/// 因此必须把源仓库的身份与换行符配置写进预演仓库（`git clone -c key=value` 会持久化到新仓库）。
+fn preview_config_args(root: &Path) -> Vec<String> {
+    let name = read_config(root, "user.name").unwrap_or_else(|| "GitWeave Preview".to_string());
+    let email =
+        read_config(root, "user.email").unwrap_or_else(|| "preview@gitweave.local".to_string());
+    let autocrlf = read_config(root, "core.autocrlf").unwrap_or_else(|| "false".to_string());
+
+    vec![
+        "-c".into(),
+        format!("user.name={}", name),
+        "-c".into(),
+        format!("user.email={}", email),
+        "-c".into(),
+        "commit.gpgsign=false".into(),
+        "-c".into(),
+        format!("core.autocrlf={}", autocrlf),
+    ]
+}
+
 /// 依次尝试多种克隆方式，任一成功即可
 fn clone_for_preview(parent: &Path, root: &Path, tmp: &Path) -> Result<(), String> {
     let dest = tmp.to_string_lossy().to_string();
     let url = file_url(root);
     let plain = root.to_string_lossy().to_string();
+    let config_args = preview_config_args(root);
 
     let candidates: [(&str, String); 3] = [
         ("--shared", url.clone()),
@@ -60,16 +89,30 @@ fn clone_for_preview(parent: &Path, root: &Path, tmp: &Path) -> Result<(), Strin
     let mut last_error = String::from("临时仓库创建失败：未知原因");
     for (mode, source) in candidates {
         let _ = std::fs::remove_dir_all(tmp);
+        // 注意：-c 必须放在 clone 之后，才是 clone 自己的 --config 选项（写入新仓库配置）
         let mut args: Vec<String> = vec!["clone".into(), "--quiet".into()];
         if !mode.is_empty() {
             args.push(mode.to_string());
         }
+        args.extend(config_args.clone());
         args.push(source);
         args.push(dest.clone());
 
         match git::run_in(parent, &args) {
             Ok(out) => {
                 if out.ok() {
+                    // 配置若与克隆时的检出不一致，工作区会“变脏”；在临时仓库里强制对齐，
+                    // 保证预演从干净状态开始
+                    if !git::is_worktree_clean(tmp) {
+                        let _ = git::run_str(tmp, &["reset", "--hard"]);
+                        let _ = git::run_str(tmp, &["clean", "-fd"]);
+                    }
+                    if !git::is_worktree_clean(tmp) {
+                        last_error =
+                            "临时仓库工作区不一致（可能是换行符或文件系统配置差异），无法安全预演"
+                                .to_string();
+                        continue;
+                    }
                     return Ok(());
                 }
                 last_error = format!("临时仓库创建失败：{}", out.combined());
