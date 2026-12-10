@@ -103,6 +103,20 @@ pub fn lines(dir: &Path, args: &[&str]) -> Vec<String> {
     }
 }
 
+/// Windows 上 `canonicalize()` 返回 `\\?\C:\...` 形式的 verbatim 路径，
+/// git 会把这种字符串当成 scp 风格 URL（host:path）解析，从而报 "hostname contains invalid characters"。
+/// 因此所有交给 git 的路径都先还原成普通路径。
+pub fn normalize_path(path: PathBuf) -> PathBuf {
+    let text = path.to_string_lossy().to_string();
+    if let Some(rest) = text.strip_prefix(r"\\?\UNC\") {
+        return PathBuf::from(format!(r"\\{}", rest));
+    }
+    if let Some(rest) = text.strip_prefix(r"\\?\") {
+        return PathBuf::from(rest.to_string());
+    }
+    path
+}
+
 /// 校验仓库路径并规范化
 pub fn resolve_repo(path: &str) -> Result<PathBuf, String> {
     let raw = path.trim();
@@ -113,9 +127,11 @@ pub fn resolve_repo(path: &str) -> Result<PathBuf, String> {
     if !candidate.exists() {
         return Err(format!("路径不存在：{}", raw));
     }
-    let canonical = candidate
-        .canonicalize()
-        .map_err(|e| format!("无法解析路径：{}（{}）", raw, e))?;
+    let canonical = normalize_path(
+        candidate
+            .canonicalize()
+            .map_err(|e| format!("无法解析路径：{}（{}）", raw, e))?,
+    );
     if !canonical.is_dir() {
         return Err(format!("不是目录：{}", raw));
     }

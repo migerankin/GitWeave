@@ -96,7 +96,22 @@
 - 拖拽：提交节点用 Vue Flow 原生拖动（连线实时更新），松手时用 `elementsFromPoint` 命中 `data-drop` 目标解析意图；分支标签使用 pointer 事件自绘拖拽 + 落点提示。
 - 非法目标在拖拽过程中即红色反馈并显示原因，无法进行"模糊拖拽"。
 
-## 8. 未实现的部分（明确不以可用状态呈现）
+## 8. Windows 路径注意事项（真实踩过的问题）
+
+Rust 的 `std::fs::canonicalize` 在 Windows 上返回 verbatim 路径 `\\?\C:\...`。如果把这种字符串作为参数交给 `git clone`，git 会按 scp 风格 URL（`host:path`）解析，报错：
+
+```
+ssh: Could not resolve hostname \\?\e: Name or service not known
+fatal: Could not read from remote repository.
+```
+
+处理方式：
+
+- `git::normalize_path` 统一剥离 `\\?\` 与 `\\?\UNC\` 前缀，所有仓库路径先规范化再使用；
+- 预演克隆的源路径统一转成 `file:///C:/...` 形式的 URL；
+- 克隆按 `--shared` + file URL → 普通 file URL → `--shared` + 本地路径 三级回退，全部失败才判定为"无法预演"并阻断执行。
+
+## 9. 未实现的部分（明确不以可用状态呈现）
 
 - 冲突解决界面（检测到冲突即阻断）
 - Merge 提交的 Cherry-pick / Revert（需 mainline）

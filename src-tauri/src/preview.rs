@@ -34,6 +34,54 @@ fn cleanup(tmp: &Path) {
     let _ = std::fs::remove_dir_all(tmp);
 }
 
+/// Windows 驱动器路径必须转成 file:// URL 再交给 git clone，
+/// 否则 git 会把 `C:\...` 当成 scp 风格 URL（host:path）解析。
+fn file_url(path: &Path) -> String {
+    let text = path.to_string_lossy().replace('\\', "/");
+    if text.starts_with('/') {
+        format!("file://{}", text)
+    } else {
+        format!("file:///{}", text)
+    }
+}
+
+/// 依次尝试多种克隆方式，任一成功即可
+fn clone_for_preview(parent: &Path, root: &Path, tmp: &Path) -> Result<(), String> {
+    let dest = tmp.to_string_lossy().to_string();
+    let url = file_url(root);
+    let plain = root.to_string_lossy().to_string();
+
+    let candidates: [(&str, String); 3] = [
+        ("--shared", url.clone()),
+        ("", url),
+        ("--shared", plain),
+    ];
+
+    let mut last_error = String::from("临时仓库创建失败：未知原因");
+    for (mode, source) in candidates {
+        let _ = std::fs::remove_dir_all(tmp);
+        let mut args: Vec<String> = vec!["clone".into(), "--quiet".into()];
+        if !mode.is_empty() {
+            args.push(mode.to_string());
+        }
+        args.push(source);
+        args.push(dest.clone());
+
+        match git::run_in(parent, &args) {
+            Ok(out) => {
+                if out.ok() {
+                    return Ok(());
+                }
+                last_error = format!("临时仓库创建失败：{}", out.combined());
+            }
+            Err(e) => {
+                last_error = format!("临时仓库创建失败：{}", e);
+            }
+        }
+    }
+    Err(last_error)
+}
+
 fn abort_all(tmp: &Path) {
     let _ = git::run_str(tmp, &["rebase", "--abort"]);
     let _ = git::run_str(tmp, &["cherry-pick", "--abort"]);
@@ -61,32 +109,13 @@ fn simulate_in(
     let duration = || started.elapsed().as_millis() as u64;
     let parent = tmp.parent().map(|p| p.to_path_buf()).unwrap_or_else(std::env::temp_dir);
 
-    // 1. 共享对象库的本地克隆（速度快，且不触碰原仓库 refs）
-    let clone_args: Vec<String> = vec![
-        "clone".into(),
-        "--shared".into(),
-        "--quiet".into(),
-        root.to_string_lossy().to_string(),
-        tmp.to_string_lossy().to_string(),
-    ];
-    let cloned = match git::run_in(&parent, &clone_args) {
-        Ok(out) => out,
-        Err(e) => {
-            return PreviewOutcome {
-                status: "unknown".into(),
-                details: vec![],
-                graph: None,
-                error: Some(e),
-                duration_ms: duration(),
-            }
-        }
-    };
-    if !cloned.ok() {
+    // 1. 本地克隆（优先 --shared 共享对象库，速度快，且不触碰原仓库 refs）
+    if let Err(e) = clone_for_preview(&parent, root, tmp) {
         return PreviewOutcome {
             status: "unknown".into(),
             details: vec![],
             graph: None,
-            error: Some(format!("临时仓库创建失败：{}", cloned.combined())),
+            error: Some(e),
             duration_ms: duration(),
         };
     }
